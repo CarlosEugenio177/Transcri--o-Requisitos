@@ -11,11 +11,16 @@ class Mp4EventHandler(FileSystemEventHandler):
     def __init__(self, callback: Callable[[Path], None]) -> None:
         self.callback = callback
         self.logger = logging.getLogger("file_watcher")
+        self.recent_events: dict[str, float] = {}
+        self.cooldown_seconds = 3.0
 
     def on_created(self, event: FileSystemEvent) -> None:
         self._handle_event(event)
 
     def on_moved(self, event: FileSystemEvent) -> None:
+        self._handle_event(event)
+
+    def on_modified(self, event: FileSystemEvent) -> None:
         self._handle_event(event)
 
     def _handle_event(self, event: FileSystemEvent) -> None:
@@ -27,8 +32,14 @@ class Mp4EventHandler(FileSystemEventHandler):
         if path.suffix.lower() != ".mp4":
             return
 
-        time.sleep(1)
-        self.logger.info("Detected new file: %s", path.name)
+        now = time.monotonic()
+        last_seen = self.recent_events.get(str(path))
+        if last_seen and now - last_seen < self.cooldown_seconds:
+            self.logger.info("Ignoring duplicated watcher event for %s", path.name)
+            return
+
+        self.recent_events[str(path)] = now
+        self.logger.info("Detected new file event: %s", path.name)
         self.callback(path)
 
 

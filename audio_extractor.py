@@ -2,7 +2,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+from uuid import uuid4
 
 
 DIRECT_UPLOAD_EXTENSIONS = {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm"}
@@ -14,13 +15,17 @@ class MediaCandidate:
     path: Path
     was_extracted: bool
     temporary_path: Optional[Path] = None
+    extraction_reason: str | None = None
 
 
-def build_media_candidate(input_file: Path, config) -> MediaCandidate:
+def build_media_candidate(input_file: Path, config: Any) -> MediaCandidate:
     should_extract = config.force_audio_extraction or not _can_upload_directly(input_file)
     if not should_extract:
         return MediaCandidate(path=input_file, was_extracted=False)
 
+    extraction_reason = (
+        "forced_by_config" if config.force_audio_extraction else "direct_upload_not_supported"
+    )
     extracted_path = extract_audio_to_temp(
         input_file=input_file,
         temp_dir=config.temp_dir,
@@ -31,6 +36,7 @@ def build_media_candidate(input_file: Path, config) -> MediaCandidate:
         path=extracted_path,
         was_extracted=True,
         temporary_path=extracted_path,
+        extraction_reason=extraction_reason,
     )
 
 
@@ -38,6 +44,8 @@ def collect_media_metadata(input_file: Path) -> dict:
     return {
         "file_size_bytes": input_file.stat().st_size,
         "duration_seconds": probe_duration_seconds(input_file),
+        "can_upload_directly": _can_upload_directly(input_file),
+        "file_extension": input_file.suffix.lower(),
     }
 
 
@@ -54,9 +62,7 @@ def extract_audio_to_temp(
         )
 
     temp_dir.mkdir(parents=True, exist_ok=True)
-    output_file = temp_dir / f"{input_file.stem}.{audio_format}"
-    if output_file.exists():
-        output_file.unlink()
+    output_file = temp_dir / f"{input_file.stem}-{uuid4().hex[:8]}.{audio_format}"
 
     command = [
         ffmpeg_path,

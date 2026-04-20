@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +34,8 @@ class AppConfig:
     force_audio_extraction: bool
     audio_format: str
     audio_bitrate: str
+    stability_check_attempts: int
+    stability_check_interval_seconds: float
 
     @classmethod
     def from_env(cls, cli_dry_run: bool = False) -> "AppConfig":
@@ -58,6 +61,10 @@ class AppConfig:
             force_audio_extraction=_to_bool(os.getenv("FORCE_AUDIO_EXTRACTION", "false")),
             audio_format=os.getenv("AUDIO_FORMAT", "mp3"),
             audio_bitrate=os.getenv("AUDIO_BITRATE", "64k"),
+            stability_check_attempts=int(os.getenv("STABILITY_CHECK_ATTEMPTS", "3")),
+            stability_check_interval_seconds=float(
+                os.getenv("STABILITY_CHECK_INTERVAL_SECONDS", "1.5")
+            ),
         )
 
 
@@ -99,10 +106,14 @@ def file_is_too_small(file_path: Path, min_file_size_bytes: int) -> bool:
 def estimate_cost_usd(model: str, duration_seconds: float | None) -> float | None:
     if duration_seconds is None:
         return None
-    per_minute = DEFAULT_MODEL_PRICING_USD_PER_MINUTE.get(model)
+    per_minute = get_model_rate_usd_per_minute(model)
     if per_minute is None:
         return None
     return round((duration_seconds / 60) * per_minute, 4)
+
+
+def get_model_rate_usd_per_minute(model: str) -> float | None:
+    return DEFAULT_MODEL_PRICING_USD_PER_MINUTE.get(model)
 
 
 def is_supported_input(file_path: Path) -> bool:
@@ -133,6 +144,30 @@ def load_json(file_path: Path, default: Any) -> Any:
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def wait_for_stable_file(
+    file_path: Path,
+    attempts: int,
+    interval_seconds: float,
+) -> tuple[bool, list[int]]:
+    sizes: list[int] = []
+
+    for _ in range(max(attempts, 2)):
+        if not file_path.exists():
+            return False, sizes
+        sizes.append(file_path.stat().st_size)
+        time.sleep(interval_seconds)
+
+    if len(sizes) < 2:
+        return False, sizes
+    return len(set(sizes[-2:])) == 1, sizes
+
+
+def safe_unlink(file_path: Path | None) -> None:
+    if not file_path:
+        return
+    file_path.unlink(missing_ok=True)
 
 
 def _to_bool(value: str) -> bool:
